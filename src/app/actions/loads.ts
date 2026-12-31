@@ -115,6 +115,8 @@ export async function cloneLoad(id: string, mode: CloneMode): Promise<LoadAction
         oalMm: source.oalMm,
         cbtoMm: source.cbtoMm,
         crimpInfo: source.crimpInfo,
+        barrelTimeMs: source.barrelTimeMs,
+        barrelTimeV0Mps: source.barrelTimeV0Mps,
         notes: source.notes,
         parentLoadId: mode === "variant" ? source.id : null,
       },

@@ -1,0 +1,247 @@
+"use client";
+
+import Link from "next/link";
+import { useUnits } from "@/components/units/UnitProvider";
+import { UnitValueDisplay } from "@/components/units/UnitValueDisplay";
+import { Badge, Card, LoadNumberBadge } from "@/components/ui/Layout";
+import { toDisplayValue, unitForKind } from "@/lib/units/format";
+import { UNIT_LABELS } from "@/lib/units/types";
+import {
+  computeObt,
+  ESTIMATE_TOLERANCE,
+  isOutsideModelRange,
+  NODE_TOLERANCE,
+  obtWindow,
+  type ObtLoadInput,
+  type ObtResult,
+} from "@/lib/obt/obt";
+
+export interface ObtFirearm {
+  id: string;
+  name: string;
+  barrelLenMm: number | null;
+  loads: ObtLoadInput[];
+}
+
+const ms = (v: number, digits = 3) =>
+  v.toLocaleString("de-DE", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const percent = (v: number) =>
+  `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
+
+/** One firearm's OBT nodes on a barrel-time axis, with a row per load showing
+ *  where its measured v0 puts it. */
+export function ObtCard({ firearm }: { firearm: ObtFirearm }) {
+  const barrelLenMm = firearm.barrelLenMm;
+
+  return (
+    <Card>
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className="text-sm font-semibold">{firearm.name}</h3>
+        {barrelLenMm != null && (
+          <span className="text-sm text-neutral-500 dark:text-neutral-400">
+            Lauf <UnitValueDisplay kind="length" value={barrelLenMm} fractionDigits={0} />
+          </span>
+        )}
+      </div>
+      {barrelLenMm == null ? (
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">
+          Für die Nodes fehlt die Lauflänge.{" "}
+          <Link href={`/firearms/${firearm.id}`} className="font-medium text-brand-strong hover:underline">
+            Lauflänge eintragen
+          </Link>
+        </p>
+      ) : (
+        <ObtChart barrelLenMm={barrelLenMm} loads={firearm.loads} />
+      )}
+    </Card>
+  );
+}
+
+function ObtChart({ barrelLenMm, loads }: { barrelLenMm: number; loads: ObtLoadInput[] }) {
+  const results = loads.map((l) => computeObt(barrelLenMm, l)).filter((r): r is ObtResult => r != null);
+  const { min, max, nodes } = obtWindow(barrelLenMm, results);
+  const pos = (t: number) => `${((t - min) / (max - min)) * 100}%`;
+  const width = (from: number, to: number) => `${((to - from) / (max - min)) * 100}%`;
+  const hasEstimate = results.some((r) => r.method === "estimate");
+
+  const nodeBands = nodes.map((node) => (
+    <div
+      key={node.n}
+      aria-hidden
+      className="absolute inset-y-0 bg-emerald-500/20 dark:bg-emerald-400/20"
+      style={{
+        left: pos(node.timeMs * (1 - NODE_TOLERANCE)),
+        width: width(node.timeMs * (1 - NODE_TOLERANCE), node.timeMs * (1 + NODE_TOLERANCE)),
+      }}
+    >
+      <div className="absolute inset-y-0 left-1/2 w-px bg-emerald-600/60 dark:bg-emerald-400/60" />
+    </div>
+  ));
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div>
+        <div className="sm:pl-24">
+          <div className="relative h-9 text-center text-[11px] leading-4 tabular-nums">
+            {nodes.map((node) => (
+              <div key={node.n} className="absolute -translate-x-1/2" style={{ left: pos(node.timeMs) }}>
+                <div className="font-semibold text-neutral-700 dark:text-neutral-200">N{node.n}</div>
+                <div className="text-neutral-500 dark:text-neutral-400">{ms(node.timeMs, 2)}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {results.length === 0 ? (
+          <div className="relative h-10 overflow-hidden rounded-md bg-neutral-50 sm:ml-24 dark:bg-neutral-800/50">
+            {nodeBands}
+          </div>
+        ) : (
+          results.map((r) => (
+            <div key={r.id} className="flex flex-col sm:flex-row sm:items-center">
+              <div className="pt-2 sm:w-24 sm:shrink-0 sm:pt-0">
+                <LoadNumberBadge>{r.label}</LoadNumberBadge>
+              </div>
+              <ObtRow result={r} pos={pos} width={width}>
+                {nodeBands}
+              </ObtRow>
+            </div>
+          ))
+        )}
+
+        <div className="mt-1.5 flex justify-between text-[11px] text-neutral-500 sm:pl-24 dark:text-neutral-400">
+          <span>← schneller</span>
+          <span>Laufzeit in ms</span>
+          <span>langsamer →</span>
+        </div>
+      </div>
+
+      {results.length === 0 ? (
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">
+          Noch keine V0 für diese Waffe. Sobald eine Gruppe mit Ladung Chrono-Daten hat, erscheint sie hier.
+        </p>
+      ) : (
+        <ObtTable results={results} />
+      )}
+
+      <ul className="flex flex-col gap-1 text-xs text-neutral-500 dark:text-neutral-400">
+        <li>
+          Grün: OBT-Node nach Chris Long, ±{NODE_TOLERANCE * 100} %.
+          {results.length > 0 && " Punkt: Ø V0 der Session, Linie: schnellster bis langsamster Schuss."}
+        </li>
+        {hasEstimate && (
+          <li>
+            Blasses Band: Die Laufzeit ist nur aus V0, Lauflänge und OAL geschätzt (etwa ±{ESTIMATE_TOLERANCE * 100} %).
+            Das reicht oft nicht, um den Node sicher zu bestimmen. Trage dafür in der Ladung unter Komponenten die
+            Laufzeit aus GRT oder QuickLOAD ein.
+          </li>
+        )}
+        {isOutsideModelRange(barrelLenMm) && (
+          <li>Das Modell ist für Läufe von 16 bis 30 Zoll gerechnet. Hier sind die Nodes nur extrapoliert.</li>
+        )}
+        {results.length > 0 && (
+          <li>Die V0 am Node ist ein Rechenwert, keine Ladeempfehlung. Es gelten die Maximalladungen der Ladedaten.</li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
+function ObtRow({
+  result: r,
+  pos,
+  width,
+  children,
+}: {
+  result: ObtResult;
+  pos: (t: number) => string;
+  width: (from: number, to: number) => string;
+  children: React.ReactNode;
+}) {
+  const { prefs } = useUnits();
+  const v0 = `${toDisplayValue("velocity", r.avgMps, prefs).toFixed(1)} ${UNIT_LABELS[unitForKind("velocity", prefs)]}`;
+  const time = `${r.method === "estimate" ? "≈ " : ""}${ms(r.timeMs)} ms`;
+  const summary = `${r.label}: Ø ${v0}, Laufzeit ${time}, nächster Node N${r.nearest.n} (${percent(r.deviation)})`;
+
+  return (
+    <div
+      role="img"
+      aria-label={summary}
+      tabIndex={0}
+      className="group relative h-10 min-w-0 shrink-0 border-b border-white bg-neutral-50 outline-none sm:flex-1 focus-visible:ring-2 focus-visible:ring-brand dark:border-neutral-900 dark:bg-neutral-800/50"
+    >
+      {children}
+      {r.toleranceMs && (
+        <div
+          className="absolute top-1/2 h-4 -translate-y-1/2 rounded bg-(--chart-series-1)/20"
+          style={{ left: pos(r.toleranceMs[0]), width: width(...r.toleranceMs) }}
+        />
+      )}
+      <div
+        className="absolute top-1/2 h-0.5 -translate-y-1/2 rounded-full bg-(--chart-series-1)"
+        style={{ left: pos(r.shotRangeMs[0]), width: width(...r.shotRangeMs) }}
+      />
+      <div
+        className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-(--chart-series-1) ring-2 ring-white dark:ring-neutral-900"
+        style={{ left: pos(r.timeMs) }}
+      />
+      <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 hidden w-max max-w-full -translate-x-1/2 rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-xs tabular-nums shadow-lg group-hover:block group-focus-visible:block dark:border-neutral-700 dark:bg-neutral-900">
+        <span className="font-semibold">{time}</span> · Ø {v0} · N{r.nearest.n} {percent(r.deviation)}
+      </div>
+    </div>
+  );
+}
+
+function ObtTable({ results }: { results: ObtResult[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full whitespace-nowrap text-left text-sm tabular-nums">
+        <thead className="text-xs text-neutral-500 dark:text-neutral-400">
+          <tr className="border-b border-neutral-200 dark:border-neutral-800">
+            <th className="py-2 pr-4 font-medium">Ladung</th>
+            <th className="py-2 pr-4 font-medium">Menge</th>
+            <th className="py-2 pr-4 font-medium">Ø V0</th>
+            <th className="py-2 pr-4 font-medium">Laufzeit</th>
+            <th className="py-2 pr-4 font-medium">Nächster Node</th>
+            <th className="py-2 font-medium">V0 am Node</th>
+          </tr>
+        </thead>
+        <tbody>
+          {results.map((r) => (
+            <tr key={r.id} className="border-b border-neutral-100 last:border-0 dark:border-neutral-800">
+              <td className="py-2 pr-4">
+                <Link href={`/loads/${r.id}`} className="font-medium hover:underline">
+                  {r.label}
+                </Link>
+              </td>
+              <td className="py-2 pr-4">
+                <UnitValueDisplay kind="weight" value={r.chargeGrains} />
+              </td>
+              <td className="py-2 pr-4">
+                <UnitValueDisplay kind="velocity" value={r.avgMps} fractionDigits={1} />
+              </td>
+              <td className="py-2 pr-4">
+                {r.method === "estimate" && "≈ "}
+                {ms(r.timeMs)} ms
+              </td>
+              <td className="py-2 pr-4">
+                <span className="inline-flex items-center gap-2">
+                  N{r.nearest.n} ({percent(r.deviation)})
+                  {r.method === "estimate" ? (
+                    <Badge>geschätzt</Badge>
+                  ) : (
+                    r.onNode && <Badge tone="success">im Node</Badge>
+                  )}
+                </span>
+              </td>
+              <td className="py-2">
+                {r.method === "estimate" && "≈ "}
+                <UnitValueDisplay kind="velocity" value={r.nodeV0Mps} fractionDigits={0} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

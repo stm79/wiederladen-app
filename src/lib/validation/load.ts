@@ -28,8 +28,18 @@ export const loadSchema = z.object({
   oalMm: z.number().positive().nullable().optional(),
   cbtoMm: z.number().positive().nullable().optional(),
   crimpInfo: z.string().nullable().optional(),
+  barrelTimeMs: z.number().positive().max(10, "Laufzeit in Millisekunden, z.B. 1,1").nullable().optional(),
+  barrelTimeV0Mps: z.number().positive().nullable().optional(),
   notes: z.string().nullable().optional(),
   parentLoadId: z.string().nullable().optional(),
+}).superRefine((load, ctx) => {
+  // The two only make sense as a pair: a barrel time belongs to one v0.
+  if (load.barrelTimeMs != null && load.barrelTimeV0Mps == null) {
+    ctx.addIssue({ code: "custom", path: ["barrelTimeV0Mps"], message: "Bitte die simulierte V0 dazu angeben" });
+  }
+  if (load.barrelTimeV0Mps != null && load.barrelTimeMs == null) {
+    ctx.addIssue({ code: "custom", path: ["barrelTimeMs"], message: "Bitte die Laufzeit dazu angeben" });
+  }
 });
 
 export type LoadInput = z.infer<typeof loadSchema>;

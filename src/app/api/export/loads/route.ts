@@ -33,6 +33,8 @@ export async function GET() {
     mandrelDurchmesserMm: l.mandrelDiameterMm ?? "",
     setzmatrize: l.seatingDie ?? "",
     crimp: l.crimpInfo ?? "",
+    laufzeitSimuliertMs: l.barrelTimeMs ?? "",
+    laufzeitV0Mps: l.barrelTimeV0Mps ?? "",
     notizen: l.notes ?? "",
     angelegtAm: l.createdAt.toISOString(),
   }));

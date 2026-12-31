@@ -18,7 +18,7 @@ import type { CaseLotOption } from "@/lib/case-lots/options";
 
 const TABS = [
   { id: "overview", label: "Übersicht", fields: ["loadNumber", "variantLetter", "createdAt", "firearmId", "name"] },
-  { id: "components", label: "Komponenten", fields: ["powder", "chargeGrains", "bullet", "bulletWeightGr", "primer"] },
+  { id: "components", label: "Komponenten", fields: ["powder", "chargeGrains", "bullet", "bulletWeightGr", "primer", "barrelTimeMs", "barrelTimeV0Mps"] },
   {
     id: "case",
     label: "Hülse",
@@ -70,6 +70,8 @@ interface LoadFormProps {
     oalMm: number | null;
     cbtoMm: number | null;
     crimpInfo: string | null;
+    barrelTimeMs: number | null;
+    barrelTimeV0Mps: number | null;
     notes: string | null;
   };
   /** Pre-select a firearm when creating a new load (e.g. coming from a firearm detail page). */
@@ -130,6 +132,8 @@ export function LoadForm({
           oalMm: null,
           cbtoMm: null,
           crimpInfo: "",
+          barrelTimeMs: null,
+          barrelTimeV0Mps: null,
           notes: "",
           ...prefill,
         },
@@ -351,6 +355,40 @@ export function LoadForm({
           </FormField>
         </FormSection>
 
+        <div className="mt-4">
+          <FormSection
+            title="Laufzeit für OBT (optional)"
+            description="Geschosslaufzeit aus GRT oder QuickLOAD (10 % Pmax bis Mündung) mit der V0 derselben Simulation. Ohne diese Werte wird die Laufzeit nur grob aus der gemessenen V0 geschätzt."
+          >
+            <FormField label="Laufzeit (ms)" htmlFor="barrelTimeMs" error={errors.barrelTimeMs?.message}>
+              <Controller
+                control={control}
+                name="barrelTimeMs"
+                render={({ field }) => (
+                  <input
+                    id="barrelTimeMs"
+                    type="number"
+                    step="any"
+                    inputMode="decimal"
+                    placeholder="z.B. 1.12"
+                    className={`${inputClass} tabular-nums`}
+                    value={field.value ?? ""}
+                    onChange={(e) => field.onChange(e.target.value === "" ? null : Number(e.target.value))}
+                  />
+                )}
+              />
+            </FormField>
+            <FormField label="Simulierte V0" htmlFor="barrelTimeV0Mps" error={errors.barrelTimeV0Mps?.message}>
+              <Controller
+                control={control}
+                name="barrelTimeV0Mps"
+                render={({ field }) => (
+                  <UnitValueInput id="barrelTimeV0Mps" kind="velocity" value={field.value} onChange={field.onChange} />
+                )}
+              />
+            </FormField>
+          </FormSection>
+        </div>
       </div>
 
       <div role="tabpanel" id="panel-case" aria-labelledby="tab-case" hidden={activeTab !== "case"}>

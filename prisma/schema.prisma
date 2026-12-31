@@ -57,6 +57,10 @@ model Load {
   oalMm          Float?
   cbtoMm         Float?
   crimpInfo      String?
+  // Simulated barrel time (10 % Pmax to muzzle, from GRT/QuickLOAD) and the v0
+  // it was simulated for — the reference for the OBT chart.
+  barrelTimeMs    Float?
+  barrelTimeV0Mps Float?
   notes          String?
   parentLoadId   String?
   parentLoad     Load?         @relation("LoadVariants", fields: [parentLoadId], references: [id], onDelete: NoAction, onUpdate: NoAction)
