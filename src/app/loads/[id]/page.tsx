@@ -147,15 +147,15 @@ export default async function LoadDetailPage({
             knownSizingDies={known.sizingDies}
             knownSeatingDies={known.seatingDies}
             caseLots={caseLots}
+            obtChart={
+              <ObtCard
+                firearm={{ id: firearm.id, name: firearm.name, barrelLenMm }}
+                entries={obtEntries}
+                columns={["Session", "Temperatur"]}
+                emptyText="Noch keine V0 für diese Ladung. Trage oben Laufzeit und V0 aus GRT oder QuickLOAD ein und speichere, oder erfasse Chrono-Daten zu einer Schussgruppe."
+              />
+            }
           />
-          <Section title="OBT" description="Optimal Barrel Time: wo diese Ladung zu den Nodes der Waffe liegt, simuliert und in jeder Session.">
-            <ObtCard
-              firearm={{ id: firearm.id, name: firearm.name, barrelLenMm }}
-              entries={obtEntries}
-              columns={["Session", "Temperatur"]}
-              emptyText="Noch keine V0 für diese Ladung. Trage unter Komponenten Laufzeit und V0 aus GRT oder QuickLOAD ein oder erfasse Chrono-Daten zu einer Schussgruppe."
-            />
-          </Section>
         </div>
 
         <aside className="flex min-w-0 flex-col gap-6 lg:col-start-2 lg:row-start-2">

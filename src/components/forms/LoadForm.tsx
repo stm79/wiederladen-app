@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Controller, useForm, useWatch, type FieldErrors } from "react-hook-form";
 import { clsx } from "clsx";
@@ -18,7 +18,7 @@ import type { CaseLotOption } from "@/lib/case-lots/options";
 
 const TABS = [
   { id: "overview", label: "Übersicht", fields: ["loadNumber", "variantLetter", "createdAt", "firearmId", "name"] },
-  { id: "components", label: "Komponenten", fields: ["powder", "chargeGrains", "bullet", "bulletWeightGr", "primer", "barrelTimeMs", "barrelTimeV0Mps"] },
+  { id: "components", label: "Komponenten", fields: ["powder", "chargeGrains", "bullet", "bulletWeightGr", "primer"] },
   {
     id: "case",
     label: "Hülse",
@@ -27,6 +27,7 @@ const TABS = [
       "bushingDiameterMm", "mandrelDiameterMm", "seatingDie", "oalMm", "cbtoMm", "crimpInfo",
     ],
   },
+  { id: "obt", label: "OBT", fields: ["barrelTimeMs", "barrelTimeV0Mps"] },
 ] as const satisfies readonly { id: string; label: string; fields: readonly (keyof LoadInput)[] }[];
 
 type TabId = (typeof TABS)[number]["id"];
@@ -78,6 +79,8 @@ interface LoadFormProps {
   defaultFirearmId?: string;
   /** New loads only: values filled in from an imported file (GRT). */
   prefill?: Partial<LoadInput>;
+  /** Existing loads only: chart for the OBT tab, based on the saved values. */
+  obtChart?: ReactNode;
 }
 
 export function LoadForm({
@@ -92,6 +95,7 @@ export function LoadForm({
   load,
   defaultFirearmId,
   prefill,
+  obtChart,
 }: LoadFormProps) {
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
@@ -238,7 +242,7 @@ export function LoadForm({
               aria-controls={`panel-${tab.id}`}
               onClick={() => setActiveTab(tab.id)}
               className={clsx(
-                "relative flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors",
+                "relative flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg px-1.5 text-sm sm:px-3 font-medium transition-colors",
                 selected
                   ? "bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-white"
                   : "text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white"
@@ -354,41 +358,6 @@ export function LoadForm({
             <ComboboxInput id="primer" options={knownPrimers} placeholder="z.B. CCI BR-2" {...register("primer")} />
           </FormField>
         </FormSection>
-
-        <div className="mt-4">
-          <FormSection
-            title="Laufzeit für OBT (optional)"
-            description="Geschosslaufzeit aus GRT oder QuickLOAD (10 % Pmax bis Mündung) mit der V0 derselben Simulation. Ohne diese Werte berechnet die App die Laufzeit selbst aus der gemessenen V0, aber weniger genau."
-          >
-            <FormField label="Laufzeit (ms)" htmlFor="barrelTimeMs" error={errors.barrelTimeMs?.message}>
-              <Controller
-                control={control}
-                name="barrelTimeMs"
-                render={({ field }) => (
-                  <input
-                    id="barrelTimeMs"
-                    type="number"
-                    step="any"
-                    inputMode="decimal"
-                    placeholder="z.B. 1.12"
-                    className={`${inputClass} tabular-nums`}
-                    value={field.value ?? ""}
-                    onChange={(e) => field.onChange(e.target.value === "" ? null : Number(e.target.value))}
-                  />
-                )}
-              />
-            </FormField>
-            <FormField label="Simulierte V0" htmlFor="barrelTimeV0Mps" error={errors.barrelTimeV0Mps?.message}>
-              <Controller
-                control={control}
-                name="barrelTimeV0Mps"
-                render={({ field }) => (
-                  <UnitValueInput id="barrelTimeV0Mps" kind="velocity" value={field.value} onChange={field.onChange} />
-                )}
-              />
-            </FormField>
-          </FormSection>
-        </div>
       </div>
 
       <div role="tabpanel" id="panel-case" aria-labelledby="tab-case" hidden={activeTab !== "case"}>
@@ -460,6 +429,44 @@ export function LoadForm({
           </FormField>
         </FormSection>
 
+      </div>
+
+      <div role="tabpanel" id="panel-obt" aria-labelledby="tab-obt" hidden={activeTab !== "obt"}>
+        <div className="flex flex-col gap-4">
+          <FormSection
+            title="Laufzeit aus GRT oder QuickLOAD (optional)"
+            description="Geschosslaufzeit (10 % Pmax bis Mündung) mit der V0 derselben Simulation. Ohne diese Werte berechnet die App die Laufzeit selbst aus der gemessenen V0, aber weniger genau."
+          >
+            <FormField label="Laufzeit (ms)" htmlFor="barrelTimeMs" error={errors.barrelTimeMs?.message}>
+              <Controller
+                control={control}
+                name="barrelTimeMs"
+                render={({ field }) => (
+                  <input
+                    id="barrelTimeMs"
+                    type="number"
+                    step="any"
+                    inputMode="decimal"
+                    placeholder="z.B. 1.12"
+                    className={`${inputClass} tabular-nums`}
+                    value={field.value ?? ""}
+                    onChange={(e) => field.onChange(e.target.value === "" ? null : Number(e.target.value))}
+                  />
+                )}
+              />
+            </FormField>
+            <FormField label="Simulierte V0" htmlFor="barrelTimeV0Mps" error={errors.barrelTimeV0Mps?.message}>
+              <Controller
+                control={control}
+                name="barrelTimeV0Mps"
+                render={({ field }) => (
+                  <UnitValueInput id="barrelTimeV0Mps" kind="velocity" value={field.value} onChange={field.onChange} />
+                )}
+              />
+            </FormField>
+          </FormSection>
+          {obtChart}
+        </div>
       </div>
 
       <FormSection title="Notizen">

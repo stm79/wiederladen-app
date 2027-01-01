@@ -147,7 +147,7 @@ function ObtChart({
 
       <ul className="flex flex-col gap-1 text-xs text-neutral-500 dark:text-neutral-400">
         <li>
-          Grün: OBT-Node nach Chris Long, ±{NODE_TOLERANCE * 100} %.
+          Grün: OBT-Node (Optimal Barrel Time) nach Chris Long, ±{NODE_TOLERANCE * 100} %.
           {hasMeasuredV0 && " Punkt: Ø V0, Linie: schnellster bis langsamster Schuss."}
         </li>
         {hasSimulatedV0 && (
@@ -168,8 +168,7 @@ function ObtChart({
         )}
         {(hasSimulation || hasEstimate) && (
           <li>
-            Reicht das Band über mehrere Nodes, bringt die Laufzeit aus GRT oder QuickLOAD mehr Sicherheit (in der Ladung
-            unter Komponenten).
+            Reicht das Band über mehrere Nodes, bringt die Laufzeit aus GRT oder QuickLOAD mehr Sicherheit (in der Ladung im Reiter OBT).
           </li>
         )}
         {isOutsideModelRange(barrelLenMm) && (
