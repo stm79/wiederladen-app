@@ -1,26 +1,34 @@
 "use client";
 
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { useUnits } from "@/components/units/UnitProvider";
 import { UnitValueDisplay } from "@/components/units/UnitValueDisplay";
 import { Badge, Card, LoadNumberBadge } from "@/components/ui/Layout";
 import { toDisplayValue, unitForKind } from "@/lib/units/format";
 import { UNIT_LABELS } from "@/lib/units/types";
-import {
-  computeObt,
-  ESTIMATE_TOLERANCE,
-  isOutsideModelRange,
-  NODE_TOLERANCE,
-  obtWindow,
-  type ObtLoadInput,
-  type ObtResult,
-} from "@/lib/obt/obt";
+import { isOutsideModelRange, METHOD_TOLERANCE, NODE_TOLERANCE, obtWindow, type ObtResult } from "@/lib/obt/obt";
 
-export interface ObtFirearm {
+/** One dot in the chart: a load (session page) or a session (load page).
+ *  Results are computed on the server, so the browser can't disagree on the
+ *  last digit of a simulation. */
+export interface ObtEntry {
   id: string;
-  name: string;
-  barrelLenMm: number | null;
-  loads: ObtLoadInput[];
+  href: string;
+  label: string;
+  /** Show the label as a load number pill. */
+  isLoad?: boolean;
+  /** Second table column, e.g. the charge or the temperature. */
+  detail: ReactNode;
+  result: ObtResult;
+}
+
+interface ObtCardProps {
+  firearm: { id: string; name: string; barrelLenMm: number | null };
+  entries: ObtEntry[];
+  /** Table headings for the label and detail columns. */
+  columns: [string, string];
+  emptyText: string;
 }
 
 const ms = (v: number, digits = 3) =>
@@ -28,9 +36,9 @@ const ms = (v: number, digits = 3) =>
 const percent = (v: number) =>
   `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
 
-/** One firearm's OBT nodes on a barrel-time axis, with a row per load showing
+/** One firearm's OBT nodes on a barrel-time axis, with a row per entry showing
  *  where its measured v0 puts it. */
-export function ObtCard({ firearm }: { firearm: ObtFirearm }) {
+export function ObtCard({ firearm, entries, columns, emptyText }: ObtCardProps) {
   const barrelLenMm = firearm.barrelLenMm;
 
   return (
@@ -51,17 +59,23 @@ export function ObtCard({ firearm }: { firearm: ObtFirearm }) {
           </Link>
         </p>
       ) : (
-        <ObtChart barrelLenMm={barrelLenMm} loads={firearm.loads} />
+        <ObtChart barrelLenMm={barrelLenMm} entries={entries} columns={columns} emptyText={emptyText} />
       )}
     </Card>
   );
 }
 
-function ObtChart({ barrelLenMm, loads }: { barrelLenMm: number; loads: ObtLoadInput[] }) {
-  const results = loads.map((l) => computeObt(barrelLenMm, l)).filter((r): r is ObtResult => r != null);
+function ObtChart({
+  barrelLenMm,
+  entries,
+  columns,
+  emptyText,
+}: Omit<ObtCardProps, "firearm"> & { barrelLenMm: number }) {
+  const results = entries.map((e) => e.result);
   const { min, max, nodes } = obtWindow(barrelLenMm, results);
   const pos = (t: number) => `${((t - min) / (max - min)) * 100}%`;
   const width = (from: number, to: number) => `${((to - from) / (max - min)) * 100}%`;
+  const hasSimulation = results.some((r) => r.method === "simulation");
   const hasEstimate = results.some((r) => r.method === "estimate");
 
   const nodeBands = nodes.map((node) => (
@@ -97,12 +111,16 @@ function ObtChart({ barrelLenMm, loads }: { barrelLenMm: number; loads: ObtLoadI
             {nodeBands}
           </div>
         ) : (
-          results.map((r) => (
-            <div key={r.id} className="flex flex-col sm:flex-row sm:items-center">
+          entries.map((entry) => (
+            <div key={entry.id} className="flex flex-col sm:flex-row sm:items-center">
               <div className="pt-2 sm:w-24 sm:shrink-0 sm:pt-0">
-                <LoadNumberBadge>{r.label}</LoadNumberBadge>
+                {entry.isLoad ? (
+                  <LoadNumberBadge>{entry.label}</LoadNumberBadge>
+                ) : (
+                  <span className="text-sm font-medium tabular-nums">{entry.label}</span>
+                )}
               </div>
-              <ObtRow result={r} pos={pos} width={width}>
+              <ObtRow entry={entry} pos={pos} width={width}>
                 {nodeBands}
               </ObtRow>
             </div>
@@ -118,22 +136,34 @@ function ObtChart({ barrelLenMm, loads }: { barrelLenMm: number; loads: ObtLoadI
 
       {results.length === 0 ? (
         <p className="text-sm text-neutral-500 dark:text-neutral-400">
-          Noch keine V0 für diese Waffe. Sobald eine Gruppe mit Ladung Chrono-Daten hat, erscheint sie hier.
+          {emptyText}
         </p>
       ) : (
-        <ObtTable results={results} />
+        <ObtTable entries={entries} columns={columns} />
       )}
 
       <ul className="flex flex-col gap-1 text-xs text-neutral-500 dark:text-neutral-400">
         <li>
           Grün: OBT-Node nach Chris Long, ±{NODE_TOLERANCE * 100} %.
-          {results.length > 0 && " Punkt: Ø V0 der Session, Linie: schnellster bis langsamster Schuss."}
+          {results.length > 0 && " Punkt: Ø V0, Linie: schnellster bis langsamster Schuss."}
         </li>
+        {hasSimulation && (
+          <li>
+            Blasses Band, „berechnet“: Die App simuliert den Schuss aus Kaliber, Ladung, Geschossgewicht, OAL und
+            Lauflänge so, dass deine gemessene V0 herauskommt (etwa ±{METHOD_TOLERANCE.simulation * 100} %).
+          </li>
+        )}
         {hasEstimate && (
           <li>
-            Blasses Band: Die Laufzeit ist nur aus V0, Lauflänge und OAL geschätzt (etwa ±{ESTIMATE_TOLERANCE * 100} %).
-            Das reicht oft nicht, um den Node sicher zu bestimmen. Trage dafür in der Ladung unter Komponenten die
-            Laufzeit aus GRT oder QuickLOAD ein.
+            Blasses Band, „geschätzt“: Für die Simulation fehlt das Geschossgewicht, das Kaliber ist unbekannt oder die
+            Werte passen nicht zusammen. Die Laufzeit ist daher nur überschlagen (etwa ±
+            {METHOD_TOLERANCE.estimate * 100} %).
+          </li>
+        )}
+        {(hasSimulation || hasEstimate) && (
+          <li>
+            Reicht das Band über mehrere Nodes, bringt die Laufzeit aus GRT oder QuickLOAD mehr Sicherheit (in der Ladung
+            unter Komponenten).
           </li>
         )}
         {isOutsideModelRange(barrelLenMm) && (
@@ -148,20 +178,20 @@ function ObtChart({ barrelLenMm, loads }: { barrelLenMm: number; loads: ObtLoadI
 }
 
 function ObtRow({
-  result: r,
+  entry: { label, result: r },
   pos,
   width,
   children,
 }: {
-  result: ObtResult;
+  entry: ObtEntry;
   pos: (t: number) => string;
   width: (from: number, to: number) => string;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   const { prefs } = useUnits();
   const v0 = `${toDisplayValue("velocity", r.avgMps, prefs).toFixed(1)} ${UNIT_LABELS[unitForKind("velocity", prefs)]}`;
-  const time = `${r.method === "estimate" ? "≈ " : ""}${ms(r.timeMs)} ms`;
-  const summary = `${r.label}: Ø ${v0}, Laufzeit ${time}, nächster Node N${r.nearest.n} (${percent(r.deviation)})`;
+  const time = `${r.method === "reference" ? "" : "≈ "}${ms(r.timeMs)} ms`;
+  const summary = `${label}: Ø ${v0}, Laufzeit ${time}, nächster Node N${r.nearest.n} (${percent(r.deviation)})`;
 
   return (
     <div
@@ -192,14 +222,14 @@ function ObtRow({
   );
 }
 
-function ObtTable({ results }: { results: ObtResult[] }) {
+function ObtTable({ entries, columns }: Pick<ObtCardProps, "entries" | "columns">) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full whitespace-nowrap text-left text-sm tabular-nums">
         <thead className="text-xs text-neutral-500 dark:text-neutral-400">
           <tr className="border-b border-neutral-200 dark:border-neutral-800">
-            <th className="py-2 pr-4 font-medium">Ladung</th>
-            <th className="py-2 pr-4 font-medium">Menge</th>
+            <th className="py-2 pr-4 font-medium">{columns[0]}</th>
+            <th className="py-2 pr-4 font-medium">{columns[1]}</th>
             <th className="py-2 pr-4 font-medium">Ø V0</th>
             <th className="py-2 pr-4 font-medium">Laufzeit</th>
             <th className="py-2 pr-4 font-medium">Nächster Node</th>
@@ -207,35 +237,33 @@ function ObtTable({ results }: { results: ObtResult[] }) {
           </tr>
         </thead>
         <tbody>
-          {results.map((r) => (
-            <tr key={r.id} className="border-b border-neutral-100 last:border-0 dark:border-neutral-800">
+          {entries.map(({ id, href, label, detail, result: r }) => (
+            <tr key={id} className="border-b border-neutral-100 last:border-0 dark:border-neutral-800">
               <td className="py-2 pr-4">
-                <Link href={`/loads/${r.id}`} className="font-medium hover:underline">
-                  {r.label}
+                <Link href={href} className="font-medium hover:underline">
+                  {label}
                 </Link>
               </td>
-              <td className="py-2 pr-4">
-                <UnitValueDisplay kind="weight" value={r.chargeGrains} />
-              </td>
+              <td className="py-2 pr-4">{detail}</td>
               <td className="py-2 pr-4">
                 <UnitValueDisplay kind="velocity" value={r.avgMps} fractionDigits={1} />
               </td>
               <td className="py-2 pr-4">
-                {r.method === "estimate" && "≈ "}
+                {r.method !== "reference" && "≈ "}
                 {ms(r.timeMs)} ms
               </td>
               <td className="py-2 pr-4">
                 <span className="inline-flex items-center gap-2">
                   N{r.nearest.n} ({percent(r.deviation)})
-                  {r.method === "estimate" ? (
-                    <Badge>geschätzt</Badge>
+                  {r.method !== "reference" ? (
+                    <Badge>{r.method === "simulation" ? "berechnet" : "geschätzt"}</Badge>
                   ) : (
                     r.onNode && <Badge tone="success">im Node</Badge>
                   )}
                 </span>
               </td>
               <td className="py-2">
-                {r.method === "estimate" && "≈ "}
+                {r.method !== "reference" && "≈ "}
                 <UnitValueDisplay kind="velocity" value={r.nodeV0Mps} fractionDigits={0} />
               </td>
             </tr>

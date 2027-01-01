@@ -10,7 +10,9 @@ import { Icon } from "@/components/ui/Icon";
 import { deleteSession } from "@/app/actions/sessions";
 import { formatDateLong } from "@/lib/format-date";
 import { formatLoadNumber } from "@/lib/loads/variant-letter";
-import { ObtCard, type ObtFirearm } from "@/components/obt/ObtCard";
+import { ObtCard, type ObtEntry } from "@/components/obt/ObtCard";
+import { UnitValueDisplay } from "@/components/units/UnitValueDisplay";
+import { computeObt } from "@/lib/obt/obt";
 
 export default async function SessionDetailPage({
   params,
@@ -49,41 +51,33 @@ export default async function SessionDetailPage({
 
   // One OBT chart per firearm: those picked for the session plus any whose
   // loads were chronographed in it.
-  const obtFirearms = new Map<string, ObtFirearm>();
-  const addObtFirearm = (f: { id: string; name: string; barrelLenMm: number | null }) => {
-    const existing = obtFirearms.get(f.id);
-    if (existing) return existing;
-    const added: ObtFirearm = { id: f.id, name: f.name, barrelLenMm: f.barrelLenMm, loads: [] };
-    obtFirearms.set(f.id, added);
-    return added;
-  };
-  session.sessionFirearms.forEach((sf) => addObtFirearm(sf.firearm));
-  for (const group of session.groups) {
-    const load = allLoadsRaw.find((l) => l.id === group.loadId);
-    if (!load || group.velocitySets.length === 0) continue;
-    const { loads } = addObtFirearm(load.firearm);
-    const velocitySets = group.velocitySets.map((vs) => ({
-      avgMps: vs.avgMps,
-      shots: vs.shots.map((s) => ({ velocityMps: s.velocityMps })),
-    }));
-    const existing = loads.find((l) => l.id === load.id);
-    if (existing) {
-      existing.velocitySets.push(...velocitySets);
-    } else {
-      loads.push({
-        id: load.id,
-        label: formatLoadNumber(load.loadNumber, load.variantLetter),
-        chargeGrains: load.chargeGrains,
-        oalMm: load.oalMm,
-        barrelTimeMs: load.barrelTimeMs,
-        barrelTimeV0Mps: load.barrelTimeV0Mps,
-        velocitySets,
-      });
-    }
-  }
-  for (const f of obtFirearms.values()) {
-    f.loads.sort((a, b) => a.label.localeCompare(b.label, "de", { numeric: true }));
-  }
+  const obtFirearms = new Map(session.sessionFirearms.map((sf) => [sf.firearm.id, sf.firearm]));
+  const chronoGroups = session.groups.filter((g) => g.velocitySets.length > 0);
+  const chronoLoads = allLoadsRaw
+    .filter((load) => chronoGroups.some((g) => g.loadId === load.id))
+    .sort((a, b) => a.loadNumber - b.loadNumber || a.variantLetter.localeCompare(b.variantLetter));
+  for (const load of chronoLoads) obtFirearms.set(load.firearm.id, load.firearm);
+  const obtCharts = [...obtFirearms.values()].map(({ id, name, barrelLenMm }) => ({
+    firearm: { id, name, barrelLenMm },
+    entries: chronoLoads.flatMap((load): ObtEntry[] => {
+      if (load.firearmId !== id || barrelLenMm == null) return [];
+      const result = computeObt(
+        { ...load, barrelLenMm, caliber: load.firearm.caliber },
+        chronoGroups.filter((g) => g.loadId === load.id).flatMap((g) => g.velocitySets)
+      );
+      if (!result) return [];
+      return [
+        {
+          id: load.id,
+          href: `/loads/${load.id}`,
+          label: formatLoadNumber(load.loadNumber, load.variantLetter),
+          isLoad: true,
+          detail: <UnitValueDisplay kind="weight" value={load.chargeGrains} />,
+          result,
+        },
+      ];
+    }),
+  }));
 
   const groupLoadOptions = sessionLoadOptions.length > 0 ? sessionLoadOptions : allLoads;
 
@@ -122,10 +116,16 @@ export default async function SessionDetailPage({
         firearmNames={session.sessionFirearms.map((sf) => sf.firearm.name)}
       />
 
-      {obtFirearms.size > 0 && (
+      {obtCharts.length > 0 && (
         <Section title="OBT" description="Optimal Barrel Time: wo die Ladungen dieser Session zu den Nodes der Waffe liegen.">
-          {[...obtFirearms.values()].map((firearm) => (
-            <ObtCard key={firearm.id} firearm={firearm} />
+          {obtCharts.map(({ firearm, entries }) => (
+            <ObtCard
+              key={firearm.id}
+              firearm={firearm}
+              entries={entries}
+              columns={["Ladung", "Menge"]}
+              emptyText="Noch keine V0 für diese Waffe. Sobald eine Gruppe mit Ladung Chrono-Daten hat, erscheint sie hier."
+            />
           ))}
         </Section>
       )}

@@ -358,7 +358,7 @@ export function LoadForm({
         <div className="mt-4">
           <FormSection
             title="Laufzeit für OBT (optional)"
-            description="Geschosslaufzeit aus GRT oder QuickLOAD (10 % Pmax bis Mündung) mit der V0 derselben Simulation. Ohne diese Werte wird die Laufzeit nur grob aus der gemessenen V0 geschätzt."
+            description="Geschosslaufzeit aus GRT oder QuickLOAD (10 % Pmax bis Mündung) mit der V0 derselben Simulation. Ohne diese Werte berechnet die App die Laufzeit selbst aus der gemessenen V0, aber weniger genau."
           >
             <FormField label="Laufzeit (ms)" htmlFor="barrelTimeMs" error={errors.barrelTimeMs?.message}>
               <Controller

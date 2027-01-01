@@ -15,6 +15,8 @@ import { loadDisplayName } from "@/lib/loads/label";
 import { formatDate } from "@/lib/format-date";
 import { getCaseLotOptions } from "@/lib/case-lots/options";
 import { caseLotLabel } from "@/lib/case-lots/history";
+import { ObtCard, type ObtEntry } from "@/components/obt/ObtCard";
+import { computeObt } from "@/lib/obt/obt";
 
 export default async function LoadDetailPage({
   params,
@@ -30,7 +32,10 @@ export default async function LoadDetailPage({
         caseLot: { select: { id: true, number: true, name: true } },
         parentLoad: { include: { firearm: { select: { caliber: true } } } },
         variants: { orderBy: { createdAt: "desc" }, include: { firearm: { select: { caliber: true } } } },
-        shotGroups: { include: { session: true }, orderBy: { createdAt: "desc" } },
+        shotGroups: {
+          include: { session: true, velocitySets: { include: { shots: true } } },
+          orderBy: { createdAt: "desc" },
+        },
         checklistChecks: true,
       },
     }),
@@ -42,7 +47,30 @@ export default async function LoadDetailPage({
 
   if (!load) notFound();
 
-  const { firearm, caseLot, ...loadFields } = load;
+  const { firearm, caseLot, shotGroups, ...loadFields } = load;
+
+  // OBT: one row per session this load was chronographed in, oldest first.
+  const { barrelLenMm } = firearm;
+  const chronoSessions = [...new Map(shotGroups.map((g) => [g.sessionId, g.session])).values()].sort(
+    (a, b) => a.date.getTime() - b.date.getTime()
+  );
+  const obtEntries = chronoSessions.flatMap((session): ObtEntry[] => {
+    if (barrelLenMm == null) return [];
+    const result = computeObt(
+      { ...loadFields, barrelLenMm, caliber: firearm.caliber },
+      shotGroups.filter((g) => g.sessionId === session.id).flatMap((g) => g.velocitySets)
+    );
+    if (!result) return [];
+    return [
+      {
+        id: session.id,
+        href: `/sessions/${session.id}`,
+        label: formatDate(session.date),
+        detail: session.tempC == null ? "—" : `${session.tempC.toLocaleString("de-DE")} °C`,
+        result,
+      },
+    ];
+  });
 
   return (
     <div className="flex flex-col gap-6">
@@ -103,7 +131,7 @@ export default async function LoadDetailPage({
           />
         </aside>
 
-        <div className="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
+        <div className="flex min-w-0 flex-col gap-6 lg:col-start-1 lg:row-span-2 lg:row-start-1">
           <LoadForm
             firearms={firearms}
             load={loadFields}
@@ -114,15 +142,23 @@ export default async function LoadDetailPage({
             knownSeatingDies={known.seatingDies}
             caseLots={caseLots}
           />
+          <Section title="OBT" description="Optimal Barrel Time: wo diese Ladung in jeder Session zu den Nodes der Waffe lag.">
+            <ObtCard
+              firearm={{ id: firearm.id, name: firearm.name, barrelLenMm }}
+              entries={obtEntries}
+              columns={["Session", "Temperatur"]}
+              emptyText="Noch keine V0 für diese Ladung. Sobald eine Schussgruppe Chrono-Daten hat, erscheint die Session hier."
+            />
+          </Section>
         </div>
 
         <aside className="flex min-w-0 flex-col gap-6 lg:col-start-2 lg:row-start-2">
           <Section title="Schussgruppen">
-            {load.shotGroups.length === 0 ? (
+            {shotGroups.length === 0 ? (
               <p className="text-sm text-neutral-500">Noch nicht geschossen.</p>
             ) : (
               <ListCard>
-                {load.shotGroups.map((group) => (
+                {shotGroups.map((group) => (
                   <ListRow key={group.id} href={`/sessions/${group.sessionId}`}>
                     <div className="min-w-0 flex-1">
                       <div className="font-medium tabular-nums">{formatDate(group.session.date)}</div>

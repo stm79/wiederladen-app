@@ -1,5 +1,7 @@
-import { mmToInches } from "@/lib/units/conversions";
+import { grainsToGrams, mmToInches } from "@/lib/units/conversions";
 import { computeVelocityStats } from "@/lib/stats/velocity-stats";
+import { simulateBarrelTime } from "./ballistics";
+import { findCartridge } from "./cartridges";
 
 /**
  * Optimal Barrel Time (OBT) after Chris Long: groups are said to be smallest
@@ -21,16 +23,29 @@ const MODEL_RANGE_IN = { min: 16, max: 30 };
 export const NODE_TOLERANCE = 0.02;
 
 /**
- * Estimating barrel time from v0 alone: t = k * 2 * travel / v0, where k = 1
- * would be constant acceleration. The nine QuickLOAD results in Long's paper
- * (.223 AI, 27") give k = 0.82-0.87; shorter barrels relative to the case
- * volume (.308, 20") come out nearer 0.93. Hence a middle value and a band.
+ * How barrel time follows v0 for small changes of one recipe: t ~ v0^-n.
+ * Simulated from .223 to .300 Win. Mag., n is 1.4-1.8: a faster load also
+ * gains time early on, so it is well above the 1 of pure proportionality.
+ */
+const TIME_EXPONENT = 1.55;
+
+/**
+ * Last resort without usable cartridge data: t = k * 2 * travel / v0, where
+ * k = 1 would be constant acceleration; k is 0.82-0.97 across rifle rounds.
  */
 const TRAVEL_FACTOR = 0.9;
-export const ESTIMATE_TOLERANCE = 0.06;
 /** The bullet base sits at roughly this fraction of the OAL. */
 const BULLET_BASE_FRACTION = 0.55;
 const FALLBACK_OAL_MM = 70;
+/** Typical seating depth in calibers. */
+const SEATING_CALIBERS = 1.5;
+
+/** Where a barrel time comes from: GRT/QuickLOAD value on the load, our own
+ *  simulation, or the rule of thumb. */
+export type BarrelTimeMethod = "reference" | "simulation" | "estimate";
+
+/** Uncertainty of the barrel time itself (0 = not drawn). */
+export const METHOD_TOLERANCE: Record<BarrelTimeMethod, number> = { reference: 0, simulation: 0.04, estimate: 0.06 };
 
 export interface ObtNode {
   n: number;
@@ -51,53 +66,57 @@ export function isOutsideModelRange(barrelLenMm: number): boolean {
   return inches < MODEL_RANGE_IN.min - 0.05 || inches > MODEL_RANGE_IN.max + 0.05;
 }
 
-export interface BarrelTimeInput {
+/** The firearm and recipe behind a measured v0. */
+export interface ObtRecipe {
   barrelLenMm: number;
+  caliber: string;
+  chargeGrains: number;
+  bulletWeightGr: number | null;
   oalMm: number | null;
   /** Simulated barrel time and the v0 it belongs to (GRT/QuickLOAD). */
   barrelTimeMs: number | null;
   barrelTimeV0Mps: number | null;
 }
 
-export type BarrelTimeMethod = "reference" | "estimate";
-
-export function barrelTimeMethod(input: BarrelTimeInput): BarrelTimeMethod {
-  return input.barrelTimeMs != null && input.barrelTimeV0Mps != null ? "reference" : "estimate";
-}
-
-/** Barrel time at a measured v0. A reference is scaled by v0: for small
- *  changes of the same recipe, time and velocity are inversely proportional. */
-export function barrelTimeAt(input: BarrelTimeInput, v0Mps: number): number {
-  if (input.barrelTimeMs != null && input.barrelTimeV0Mps != null) {
-    return (input.barrelTimeMs * input.barrelTimeV0Mps) / v0Mps;
+export function barrelTime(recipe: ObtRecipe, v0Mps: number): { timeMs: number; method: BarrelTimeMethod } {
+  if (recipe.barrelTimeMs != null && recipe.barrelTimeV0Mps != null) {
+    return {
+      method: "reference",
+      timeMs: recipe.barrelTimeMs * (recipe.barrelTimeV0Mps / v0Mps) ** TIME_EXPONENT,
+    };
   }
-  const travelMm = input.barrelLenMm - BULLET_BASE_FRACTION * (input.oalMm ?? FALLBACK_OAL_MM);
+
+  const travelMm = recipe.barrelLenMm - BULLET_BASE_FRACTION * (recipe.oalMm ?? FALLBACK_OAL_MM);
+  const cartridge = findCartridge(recipe.caliber);
+  if (cartridge && recipe.bulletWeightGr != null && recipe.chargeGrains > 0) {
+    const timeMs = simulateBarrelTime(
+      {
+        ...cartridge,
+        bulletMassG: grainsToGrams(recipe.bulletWeightGr),
+        chargeG: grainsToGrams(recipe.chargeGrains),
+        seatingDepthMm: SEATING_CALIBERS * cartridge.bulletDiameterMm,
+        travelMm,
+      },
+      v0Mps
+    );
+    if (timeMs != null) return { method: "simulation", timeMs };
+  }
   // mm / (m/s) = ms
-  return (TRAVEL_FACTOR * 2 * travelMm) / v0Mps;
+  return { method: "estimate", timeMs: (TRAVEL_FACTOR * 2 * travelMm) / v0Mps };
 }
 
-export interface ObtLoadInput {
-  id: string;
-  label: string;
-  chargeGrains: number;
-  oalMm: number | null;
-  barrelTimeMs: number | null;
-  barrelTimeV0Mps: number | null;
-  /** One entry per chrono string shot with this load in the session. */
-  velocitySets: { avgMps: number | null; shots: { velocityMps: number }[] }[];
+export interface ChronoSet {
+  avgMps: number | null;
+  shots: { velocityMps: number }[];
 }
 
 export interface ObtResult {
-  id: string;
-  label: string;
-  chargeGrains: number;
   method: BarrelTimeMethod;
   avgMps: number;
-  shotCount: number;
   timeMs: number;
   /** Fastest and slowest single shot. */
   shotRangeMs: [number, number];
-  /** Uncertainty of the barrel time itself; null with a simulated reference. */
+  /** Uncertainty of the barrel time itself; null with a GRT/QuickLOAD value. */
   toleranceMs: [number, number] | null;
   nearest: ObtNode;
   /** Signed: positive = the bullet leaves later than the node. */
@@ -107,39 +126,35 @@ export interface ObtResult {
   nodeV0Mps: number;
 }
 
-export function computeObt(barrelLenMm: number, load: ObtLoadInput): ObtResult | null {
-  const shots = load.velocitySets.flatMap((s) => s.shots.map((shot) => shot.velocityMps)).filter((v) => v > 0);
+export function computeObt(recipe: ObtRecipe, chronoSets: ChronoSet[]): ObtResult | null {
+  const shots = chronoSets.flatMap((s) => s.shots.map((shot) => shot.velocityMps)).filter((v) => v > 0);
   // Sets without single shots only carry an average.
-  const averages = load.velocitySets.map((s) => s.avgMps).filter((v): v is number => v != null && v > 0);
+  const averages = chronoSets.map((s) => s.avgMps).filter((v): v is number => v != null && v > 0);
   const velocities = shots.length > 0 ? shots : averages;
   const stats = computeVelocityStats(velocities);
   if (!stats) return null;
 
-  const input = { ...load, barrelLenMm };
-  const method = barrelTimeMethod(input);
-  const timeMs = barrelTimeAt(input, stats.avgMps);
+  const { avgMps } = stats;
+  const { method, timeMs } = barrelTime(recipe, avgMps);
   if (!(timeMs > 0)) return null;
+  const timeAt = (v0: number) => timeMs * (avgMps / v0) ** TIME_EXPONENT;
 
-  const nearest = obtNodes(barrelLenMm).reduce((best, node) =>
+  const nearest = obtNodes(recipe.barrelLenMm).reduce((best, node) =>
     Math.abs(node.timeMs - timeMs) < Math.abs(best.timeMs - timeMs) ? node : best
   );
   const deviation = timeMs / nearest.timeMs - 1;
+  const tolerance = METHOD_TOLERANCE[method];
 
   return {
-    id: load.id,
-    label: load.label,
-    chargeGrains: load.chargeGrains,
     method,
-    avgMps: stats.avgMps,
-    shotCount: shots.length,
+    avgMps,
     timeMs,
-    shotRangeMs: [barrelTimeAt(input, Math.max(...velocities)), barrelTimeAt(input, Math.min(...velocities))],
-    toleranceMs:
-      method === "estimate" ? [timeMs * (1 - ESTIMATE_TOLERANCE), timeMs * (1 + ESTIMATE_TOLERANCE)] : null,
+    shotRangeMs: [timeAt(Math.max(...velocities)), timeAt(Math.min(...velocities))],
+    toleranceMs: tolerance > 0 ? [timeMs * (1 - tolerance), timeMs * (1 + tolerance)] : null,
     nearest,
     deviation,
     onNode: Math.abs(deviation) <= NODE_TOLERANCE,
-    nodeV0Mps: (stats.avgMps * timeMs) / nearest.timeMs,
+    nodeV0Mps: avgMps * (timeMs / nearest.timeMs) ** (1 / TIME_EXPONENT),
   };
 }
 
