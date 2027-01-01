@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fpsToMps, inchesToMm } from "@/lib/units/conversions";
 import { simulateBarrelTime } from "./ballistics";
 import { findCartridge } from "./cartridges";
-import { barrelTime, computeObt, isOutsideModelRange, obtTimeMs, obtWindow, type ObtRecipe } from "./obt";
+import { barrelTime, computeObt, computeSimulatedObt, isOutsideModelRange, obtTimeMs, obtWindow, type ObtRecipe } from "./obt";
 
 const recipe: ObtRecipe = {
   barrelLenMm: 508,
@@ -108,6 +108,19 @@ describe("computeObt", () => {
 
   it("uses set averages when there are no single shots", () => {
     expect(computeObt(recipe, [{ avgMps: 800, shots: [] }])!.avgMps).toBe(800);
+  });
+});
+
+describe("computeSimulatedObt", () => {
+  it("places the GRT prediction without any measurement", () => {
+    const result = computeSimulatedObt({ ...recipe, barrelTimeMs: 1.1, barrelTimeV0Mps: 800 })!;
+    expect(result).toMatchObject({ simulatedV0: true, method: "reference", avgMps: 800, timeMs: 1.1, toleranceMs: null });
+    expect(result.shotRangeMs).toEqual([1.1, 1.1]);
+  });
+
+  it("needs both values", () => {
+    expect(computeSimulatedObt(recipe)).toBeNull();
+    expect(computeSimulatedObt({ ...recipe, barrelTimeMs: 1.1 })).toBeNull();
   });
 });
 

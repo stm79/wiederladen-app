@@ -16,7 +16,7 @@ import { formatDate } from "@/lib/format-date";
 import { getCaseLotOptions } from "@/lib/case-lots/options";
 import { caseLotLabel } from "@/lib/case-lots/history";
 import { ObtCard, type ObtEntry } from "@/components/obt/ObtCard";
-import { computeObt } from "@/lib/obt/obt";
+import { computeObt, computeSimulatedObt } from "@/lib/obt/obt";
 
 export default async function LoadDetailPage({
   params,
@@ -49,7 +49,8 @@ export default async function LoadDetailPage({
 
   const { firearm, caseLot, shotGroups, ...loadFields } = load;
 
-  // OBT: one row per session this load was chronographed in, oldest first.
+  // OBT: the GRT/QuickLOAD prediction, then one row per session this load was
+  // chronographed in, oldest first.
   const { barrelLenMm } = firearm;
   const chronoSessions = [...new Map(shotGroups.map((g) => [g.sessionId, g.session])).values()].sort(
     (a, b) => a.date.getTime() - b.date.getTime()
@@ -71,6 +72,11 @@ export default async function LoadDetailPage({
       },
     ];
   });
+  const simulatedObt =
+    barrelLenMm == null ? null : computeSimulatedObt({ ...loadFields, barrelLenMm, caliber: firearm.caliber });
+  if (simulatedObt) {
+    obtEntries.unshift({ id: "simulation", label: "Simulation", detail: "—", result: simulatedObt });
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -142,12 +148,12 @@ export default async function LoadDetailPage({
             knownSeatingDies={known.seatingDies}
             caseLots={caseLots}
           />
-          <Section title="OBT" description="Optimal Barrel Time: wo diese Ladung in jeder Session zu den Nodes der Waffe lag.">
+          <Section title="OBT" description="Optimal Barrel Time: wo diese Ladung zu den Nodes der Waffe liegt, simuliert und in jeder Session.">
             <ObtCard
               firearm={{ id: firearm.id, name: firearm.name, barrelLenMm }}
               entries={obtEntries}
               columns={["Session", "Temperatur"]}
-              emptyText="Noch keine V0 für diese Ladung. Sobald eine Schussgruppe Chrono-Daten hat, erscheint die Session hier."
+              emptyText="Noch keine V0 für diese Ladung. Trage unter Komponenten Laufzeit und V0 aus GRT oder QuickLOAD ein oder erfasse Chrono-Daten zu einer Schussgruppe."
             />
           </Section>
         </div>

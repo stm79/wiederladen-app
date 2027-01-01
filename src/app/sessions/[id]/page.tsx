@@ -12,7 +12,7 @@ import { formatDateLong } from "@/lib/format-date";
 import { formatLoadNumber } from "@/lib/loads/variant-letter";
 import { ObtCard, type ObtEntry } from "@/components/obt/ObtCard";
 import { UnitValueDisplay } from "@/components/units/UnitValueDisplay";
-import { computeObt } from "@/lib/obt/obt";
+import { computeObt, computeSimulatedObt } from "@/lib/obt/obt";
 
 export default async function SessionDetailPage({
   params,
@@ -50,21 +50,25 @@ export default async function SessionDetailPage({
   };
 
   // One OBT chart per firearm: those picked for the session plus any whose
-  // loads were chronographed in it.
+  // loads were chronographed in it or carry a GRT/QuickLOAD prediction.
   const obtFirearms = new Map(session.sessionFirearms.map((sf) => [sf.firearm.id, sf.firearm]));
   const chronoGroups = session.groups.filter((g) => g.velocitySets.length > 0);
-  const chronoLoads = allLoadsRaw
-    .filter((load) => chronoGroups.some((g) => g.loadId === load.id))
+  const sessionLoadIds = new Set([...session.sessionLoads.map((sl) => sl.load.id), ...session.groups.map((g) => g.loadId)]);
+  const obtLoads = allLoadsRaw
+    .filter(
+      (load) =>
+        chronoGroups.some((g) => g.loadId === load.id) ||
+        (sessionLoadIds.has(load.id) && load.barrelTimeMs != null && load.barrelTimeV0Mps != null)
+    )
     .sort((a, b) => a.loadNumber - b.loadNumber || a.variantLetter.localeCompare(b.variantLetter));
-  for (const load of chronoLoads) obtFirearms.set(load.firearm.id, load.firearm);
+  for (const load of obtLoads) obtFirearms.set(load.firearm.id, load.firearm);
   const obtCharts = [...obtFirearms.values()].map(({ id, name, barrelLenMm }) => ({
     firearm: { id, name, barrelLenMm },
-    entries: chronoLoads.flatMap((load): ObtEntry[] => {
+    entries: obtLoads.flatMap((load): ObtEntry[] => {
       if (load.firearmId !== id || barrelLenMm == null) return [];
-      const result = computeObt(
-        { ...load, barrelLenMm, caliber: load.firearm.caliber },
-        chronoGroups.filter((g) => g.loadId === load.id).flatMap((g) => g.velocitySets)
-      );
+      const recipe = { ...load, barrelLenMm, caliber: load.firearm.caliber };
+      const sets = chronoGroups.filter((g) => g.loadId === load.id).flatMap((g) => g.velocitySets);
+      const result = computeObt(recipe, sets) ?? computeSimulatedObt(recipe);
       if (!result) return [];
       return [
         {
@@ -124,7 +128,7 @@ export default async function SessionDetailPage({
               firearm={firearm}
               entries={entries}
               columns={["Ladung", "Menge"]}
-              emptyText="Noch keine V0 für diese Waffe. Sobald eine Gruppe mit Ladung Chrono-Daten hat, erscheint sie hier."
+              emptyText="Noch keine V0 für diese Waffe. Ladungen erscheinen hier, sobald eine Gruppe Chrono-Daten hat oder in der Ladung Laufzeit und V0 aus GRT oder QuickLOAD stehen."
             />
           ))}
         </Section>

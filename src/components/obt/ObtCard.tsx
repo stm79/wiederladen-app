@@ -9,12 +9,13 @@ import { toDisplayValue, unitForKind } from "@/lib/units/format";
 import { UNIT_LABELS } from "@/lib/units/types";
 import { isOutsideModelRange, METHOD_TOLERANCE, NODE_TOLERANCE, obtWindow, type ObtResult } from "@/lib/obt/obt";
 
-/** One dot in the chart: a load (session page) or a session (load page).
+/** One dot in the chart: a load (session page), or a session or the GRT
+ *  prediction (load page).
  *  Results are computed on the server, so the browser can't disagree on the
  *  last digit of a simulation. */
 export interface ObtEntry {
   id: string;
-  href: string;
+  href?: string;
   label: string;
   /** Show the label as a load number pill. */
   isLoad?: boolean;
@@ -37,7 +38,7 @@ const percent = (v: number) =>
   `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
 
 /** One firearm's OBT nodes on a barrel-time axis, with a row per entry showing
- *  where its measured v0 puts it. */
+ *  where its v0 puts it. */
 export function ObtCard({ firearm, entries, columns, emptyText }: ObtCardProps) {
   const barrelLenMm = firearm.barrelLenMm;
 
@@ -77,6 +78,8 @@ function ObtChart({
   const width = (from: number, to: number) => `${((to - from) / (max - min)) * 100}%`;
   const hasSimulation = results.some((r) => r.method === "simulation");
   const hasEstimate = results.some((r) => r.method === "estimate");
+  const hasSimulatedV0 = results.some((r) => r.simulatedV0);
+  const hasMeasuredV0 = results.some((r) => !r.simulatedV0);
 
   const nodeBands = nodes.map((node) => (
     <div
@@ -145,8 +148,11 @@ function ObtChart({
       <ul className="flex flex-col gap-1 text-xs text-neutral-500 dark:text-neutral-400">
         <li>
           Grün: OBT-Node nach Chris Long, ±{NODE_TOLERANCE * 100} %.
-          {results.length > 0 && " Punkt: Ø V0, Linie: schnellster bis langsamster Schuss."}
+          {hasMeasuredV0 && " Punkt: Ø V0, Linie: schnellster bis langsamster Schuss."}
         </li>
+        {hasSimulatedV0 && (
+          <li>Hohler Punkt: Laufzeit und V0 aus GRT oder QuickLOAD, nicht gemessen.</li>
+        )}
         {hasSimulation && (
           <li>
             Blasses Band, „berechnet“: Die App simuliert den Schuss aus Kaliber, Ladung, Geschossgewicht, OAL und
@@ -191,7 +197,8 @@ function ObtRow({
   const { prefs } = useUnits();
   const v0 = `${toDisplayValue("velocity", r.avgMps, prefs).toFixed(1)} ${UNIT_LABELS[unitForKind("velocity", prefs)]}`;
   const time = `${r.method === "reference" ? "" : "≈ "}${ms(r.timeMs)} ms`;
-  const summary = `${label}: Ø ${v0}, Laufzeit ${time}, nächster Node N${r.nearest.n} (${percent(r.deviation)})`;
+  const v0Label = `${r.simulatedV0 ? "V0 simuliert" : "Ø"} ${v0}`;
+  const summary = `${label}: ${v0Label}, Laufzeit ${time}, nächster Node N${r.nearest.n} (${percent(r.deviation)})`;
 
   return (
     <div
@@ -212,11 +219,13 @@ function ObtRow({
         style={{ left: pos(r.shotRangeMs[0]), width: width(...r.shotRangeMs) }}
       />
       <div
-        className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-(--chart-series-1) ring-2 ring-white dark:ring-neutral-900"
+        className={`absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white dark:ring-neutral-900 ${
+          r.simulatedV0 ? "border-[2.5px] border-(--chart-series-1) bg-white dark:bg-neutral-900" : "bg-(--chart-series-1)"
+        }`}
         style={{ left: pos(r.timeMs) }}
       />
       <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 hidden w-max max-w-full -translate-x-1/2 rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-xs tabular-nums shadow-lg group-hover:block group-focus-visible:block dark:border-neutral-700 dark:bg-neutral-900">
-        <span className="font-semibold">{time}</span> · Ø {v0} · N{r.nearest.n} {percent(r.deviation)}
+        <span className="font-semibold">{time}</span> · {v0Label} · N{r.nearest.n} {percent(r.deviation)}
       </div>
     </div>
   );
@@ -237,16 +246,23 @@ function ObtTable({ entries, columns }: Pick<ObtCardProps, "entries" | "columns"
           </tr>
         </thead>
         <tbody>
-          {entries.map(({ id, href, label, detail, result: r }) => (
+          {entries.map(({ id, href, label, isLoad, detail, result: r }) => (
             <tr key={id} className="border-b border-neutral-100 last:border-0 dark:border-neutral-800">
               <td className="py-2 pr-4">
-                <Link href={href} className="font-medium hover:underline">
-                  {label}
-                </Link>
+                {href ? (
+                  <Link href={href} className="font-medium hover:underline">
+                    {label}
+                  </Link>
+                ) : (
+                  <span className="font-medium">{label}</span>
+                )}
               </td>
               <td className="py-2 pr-4">{detail}</td>
               <td className="py-2 pr-4">
-                <UnitValueDisplay kind="velocity" value={r.avgMps} fractionDigits={1} />
+                <span className="inline-flex items-center gap-2">
+                  <UnitValueDisplay kind="velocity" value={r.avgMps} fractionDigits={1} />
+                  {r.simulatedV0 && isLoad && <Badge>simuliert</Badge>}
+                </span>
               </td>
               <td className="py-2 pr-4">
                 {r.method !== "reference" && "≈ "}

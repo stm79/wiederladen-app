@@ -112,6 +112,8 @@ export interface ChronoSet {
 
 export interface ObtResult {
   method: BarrelTimeMethod;
+  /** v0 comes from GRT/QuickLOAD, nothing measured yet. */
+  simulatedV0: boolean;
   avgMps: number;
   timeMs: number;
   /** Fastest and slowest single shot. */
@@ -147,6 +149,7 @@ export function computeObt(recipe: ObtRecipe, chronoSets: ChronoSet[]): ObtResul
 
   return {
     method,
+    simulatedV0: false,
     avgMps,
     timeMs,
     shotRangeMs: [timeAt(Math.max(...velocities)), timeAt(Math.min(...velocities))],
@@ -158,8 +161,15 @@ export function computeObt(recipe: ObtRecipe, chronoSets: ChronoSet[]): ObtResul
   };
 }
 
+/** The GRT/QuickLOAD prediction itself, for loads without a measured v0. */
+export function computeSimulatedObt(recipe: ObtRecipe): ObtResult | null {
+  if (recipe.barrelTimeMs == null || recipe.barrelTimeV0Mps == null) return null;
+  const result = computeObt(recipe, [{ avgMps: recipe.barrelTimeV0Mps, shots: [] }]);
+  return result && { ...result, simulatedV0: true };
+}
+
 /** Time window to draw: all results plus the next node on either side, or
- *  nodes 1-6 while nothing has been measured yet. */
+ *  nodes 1-6 while there is no v0 yet. */
 export function obtWindow(barrelLenMm: number, results: ObtResult[]): { min: number; max: number; nodes: ObtNode[] } {
   const all = obtNodes(barrelLenMm);
   let lo = all[0].timeMs;
